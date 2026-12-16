@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Save to Stockroom — options</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 560px; margin: 40px auto; padding: 0 20px; color: #1d1b20; }
+  label { display: grid; gap: 8px; font-size: 14px; }
+  input { padding: 10px 12px; border: 1px solid #79747e; border-radius: 8px; font-family: ui-monospace, monospace; }
+  button { margin-top: 16px; padding: 10px 24px; border: 0; border-radius: 999px; background: #6750a4; color: #fff; font-size: 14px; cursor: pointer; }
+  #status { margin-top: 12px; font-size: 14px; }
+  p { color: #49454f; font-size: 14px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Save to Stockroom</h1>
+<p>In the Stockroom app, open <strong>Settings → Chrome extension bridge</strong>, turn the bridge on, and copy the bridge token. Paste it here. The extension talks only to the app on this computer (127.0.0.1:47821) — no external servers.</p>
+<label>Bridge token
+  <input id="token" type="text" autocomplete="off" spellcheck="false" placeholder="Paste token from Stockroom Settings">
+</label>
+<button id="save">Save token</button>
+<button id="test" type="button">Test connection</button>
+<p id="status" role="status"></p>
+<h2 style="font-size:16px;margin-top:32px">Saving images from websites</h2>
+<p>To fetch the image itself (so logged-in and CDN-hosted images save correctly), the extension needs your permission to access websites you save images from. This is optional: without it, the image address is sent to Stockroom instead and the app downloads it. Nothing is sent to any external server either way.</p>
+<button id="grant" type="button">Allow access to websites</button>
+<p id="grant-status" role="status"></p>
+<script src="options.js"></script>
+</body>
+</html>

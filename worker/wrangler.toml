@@ -1,0 +1,18 @@
+name = "stockroom-licence"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Gumroad product "Stockroom" (permalink qlvxo). The product_id is shown in
+# the License key block on the product's content page in the Gumroad
+# dashboard; license-key generation must be enabled there (see README).
+[vars]
+GUMROAD_PRODUCT_ID = "eDzV7I4DbeO5UotbUoi8_Q=="
+
+# Create with: npx wrangler kv namespace create LICENSES
+# then paste the printed id below.
+[[kv_namespaces]]
+binding = "LICENSES"
+id = "517d36537d0d4522acfe0d25cc8d7c16"
+
+# TEST_SERIAL is a secret, never commit it here:
+#   npx wrangler secret put TEST_SERIAL

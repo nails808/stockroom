@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Save to Stockroom",
+  "version": "1.1.0",
+  "description": "Save images from the web into your Stockroom library, with the page URL and title.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Save largest image on this page to Stockroom",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "permissions": ["contextMenus", "storage", "activeTab", "scripting", "notifications"],
+  "host_permissions": ["http://127.0.0.1:47821/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"]
+}

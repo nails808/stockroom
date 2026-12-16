@@ -1,0 +1,88 @@
+{
+  "name": "stockroom",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Visual asset library",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "dist:mac": "npm run build && electron-builder --mac dmg dir --universal",
+    "preview": "electron-vite preview",
+    "start": "electron .",
+    "test": "vitest run",
+    "postinstall": "electron-rebuild --force --which-module better-sqlite3"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "lucide-react": "0.468.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "4.2.1",
+    "@types/better-sqlite3": "7.6.12",
+    "@types/node": "26.6.12",
+    "@types/react": "19.0.3",
+    "@types/react-dom": "19.0.2",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "6.0.0",
+    "typescript": "5.7.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "tar": "8.1.9"
+  },
+  "build": {
+    "appId": "com.stockroom.app",
+    "productName": "Stockroom",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/splash.webp",
+        "to": "resources/splash.webp"
+      },
+      {
+        "from": "extension",
+        "to": "extension"
+      }
+    ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
+      "identity": null,
+      "hardenedRuntime": false,
+      "mergeASARs": true,
+      "x64ArchFiles": "**/node_modules/{@img,better-sqlite3}/**"
+    },
+    "afterSign": "build/afterSign.cjs"
+  },
+  "optionalDependencies": {
+    "@img/sharp-darwin-x64": "0.35.6",
+    "@img/sharp-libvips-darwin-x64": "1.3.5"
+  }
+}
