@@ -1,4 +1,4 @@
-# Your stock library, finally under control.
+### Your stock library, finally under control.
 
 Every designer, developer and marketer has the same folder: thousands of downloaded stock photos, half of them duplicates, none of them findable when a deadline hits. Stockroom turns that mess into a fast, visual catalogue you actually enjoy using.
 
@@ -11,7 +11,7 @@ Your library stays on your computer. No account, no cloud lock-in, no subscripti
 
 
 
-# FEATURES
+### FEATURES
 
 • Search + filters: tags, usage, file type, date, size and colour palette
 • Nested virtual collections with multi-folder membership
@@ -28,14 +28,14 @@ Your library stays on your computer. No account, no cloud lock-in, no subscripti
 
 
 
-# LICENCE
+### LICENCE
 
 US$15, one-time. Your unique serial is emailed after checkout and activates Stockroom on one computer. Need it on a second machine? Grab a second licence. Moving computers? Deactivate in Settings and reactivate on the new one.
 
 
 
 
-# REQUIREMENTS
+### REQUIREMENTS
 
 macOS, Apple Silicon or Intel (universal app). First launch: right-click Stockroom and choose Open (or Privacy & Security → Open Anyway) — the app is not yet notarised with Apple. Then enter your serial and get your stock library sorted today.
 
