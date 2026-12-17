@@ -42,5 +42,6 @@ export const shortcutHelp: Array<{ keys: string; action: string }> = [
   { keys: '0–5', action: 'Rate selected asset (0 clears)' },
   { keys: '⌘/Ctrl+A', action: 'Select all loaded assets' },
   { keys: 'Esc', action: 'Close detail / clear selection / close dialog' },
+  { keys: '⌘/Ctrl+,', action: 'Open Settings' },
   { keys: '?', action: 'This shortcut help' },
 ]

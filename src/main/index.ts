@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, screen, shell, systemPreferences, type IpcMainInvokeEvent } from 'electron'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { Server } from 'node:http'
 import { Readable } from 'node:stream'
@@ -15,6 +15,7 @@ import { extensionFolderPath } from './extension-folder'
 import { exportAssets } from './export'
 import { assertPermanentTrashAllowed, encryptSecret, validateAiEndpoint } from './settings-security'
 import { GUMROAD_PRODUCT_URL, LicenceManager, REVALIDATE_INTERVAL_MS, machineIdFromUuid, parseMacMachineUuid, type StoredLicence } from './licence'
+import { buildApplicationMenuTemplate } from './menu'
 import { licenceTypes, type AssetUpdate, type BulkUpdate, type ImportProgress, type LicenceType, type ListQuery, type Usage } from '../shared/types'
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'stocky', privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true } }])
@@ -190,6 +191,27 @@ const validQuery = (value: unknown): ListQuery => {
   return { search: str('search'), tag: str('tag'), type: str('type'), used: str('used'), favourite: value.favourite === true, folder: str('folder'), folderId: id('folderId'), smartFolderId: id('smartFolderId'), paletteColor: str('paletteColor'), paletteTolerance: size('paletteTolerance'), trash: value.trash === true, dateFrom: str('dateFrom'), dateTo: str('dateTo'), minSize: size('minSize'), maxSize: size('maxSize'), cursor: id('cursor'), limit: id('limit'), licenceType, licenceExpiry: value.licenceExpiry === 'expired' || value.licenceExpiry === 'expiring' ? value.licenceExpiry : '', licenceExpiringDays: size('licenceExpiringDays'), semantic: value.semantic === true, sort: value.sort === 'mostUsed' || value.sort === 'leastUsed' ? value.sort : 'newest', minUsageCount: size('minUsageCount') }
 }
 
+let creatingWindow: Promise<void> | null = null
+/** Open Settings in the renderer, recreating/focusing the window if needed. */
+async function openSettingsFromMenu(): Promise<void> {
+  if (!windowRef || windowRef.isDestroyed()) {
+    creatingWindow ??= makeWindow().finally(() => { creatingWindow = null })
+    await creatingWindow
+  }
+  if (!windowRef || windowRef.isDestroyed()) return
+  if (windowRef.isMinimized()) windowRef.restore()
+  windowRef.show()
+  windowRef.focus()
+  windowRef.webContents.send('settings:open')
+}
+function installApplicationMenu(): void {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(buildApplicationMenuTemplate({
+    isMac: process.platform === 'darwin',
+    appName: app.getName() || 'Stockroom',
+    onOpenSettings: () => { void openSettingsFromMenu() },
+  })))
+}
+
 async function makeWindow(): Promise<void> {
   const isMac = process.platform === 'darwin'
   windowRef = new BrowserWindow({
@@ -237,8 +259,10 @@ async function makeWindow(): Promise<void> {
       if (items.length > 0 && windowRef) Menu.buildFromTemplate(items).popup({ window: windowRef })
     })
   }
+  windowRef.on('closed', () => { windowRef = null })
   windowRef.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url); return { action: 'deny' } })
   windowRef.webContents.on('will-navigate', (event, url) => { if (!url.startsWith('http://localhost:') && !url.startsWith('file://')) event.preventDefault() })
+  installApplicationMenu()
   if (process.env.ELECTRON_RENDERER_URL) await windowRef.loadURL(process.env.ELECTRON_RENDERER_URL)
   else await windowRef.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -368,11 +392,23 @@ app.whenReady().then(async () => {
   setInterval(() => { void licence.refresh() }, REVALIDATE_INTERVAL_MS).unref()
   ipcMain.handle('library:choose', async event => {
     assertTrustedSender(event); requireLicence()
-    const result = await dialog.showOpenDialog(windowRef!, { title: 'Choose a library folder', properties: ['openDirectory', 'createDirectory'] })
+    const result = await dialog.showOpenDialog(windowRef!, { title: 'Choose your asset directory', properties: ['openDirectory', 'createDirectory'] })
     if (result.canceled || !result.filePaths[0]) return null
     const root = resolve(result.filePaths[0])
-    saveLibraryRoot(root)
-    library?.close(); library = new Library(root)
+    // Validate before persisting or closing the current library: the folder
+    // must exist and be writable (catalogue + thumbnails live inside it).
+    // Nothing is moved or deleted when the directory changes.
+    let isDirectory = false
+    try { isDirectory = statSync(root).isDirectory() } catch { isDirectory = false }
+    if (!isDirectory) throw new Error('That folder could not be found. Choose an existing folder for your assets.')
+    try { accessSync(root, constants.W_OK) }
+    catch { throw new Error('Stockroom cannot write to that folder. Choose a folder you can write to.') }
+    if (library && library.root === root) return { root: library.root, count: library.count() }
+    let next: Library
+    try { next = new Library(root) }
+    catch (error) { throw new Error(error instanceof Error ? error.message : 'That folder could not be opened as a Stockroom directory.') }
+    saveLibraryRoot(next.root)
+    library?.close(); library = next
     watchManager.setFolders(loadWatchFolders())
     return { root: library.root, count: library.count() }
   })
@@ -724,7 +760,12 @@ app.whenReady().then(async () => {
   }
   await showSplashThenMain()
 })
-app.on('window-all-closed', () => { watchManager.close(); bridgeServer?.close(); bridgeServer = null; library?.close(); library = null; if (process.platform !== 'darwin') app.quit() })
+app.on('window-all-closed', () => {
+  // On macOS the app (and its menu) stays alive with no window; keep the
+  // library/watchers running so Settings from the menu can reopen cleanly.
+  if (process.platform === 'darwin') return
+  watchManager.close(); bridgeServer?.close(); bridgeServer = null; library?.close(); library = null; app.quit()
+})
 app.on('before-quit', () => {
   appQuitting = true
 })

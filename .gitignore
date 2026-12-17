@@ -1,6 +1,9 @@
 node_modules/
-/ut/
+out/
 release/
 dist/
 .DS_Store
 *.dmg
+worker/
+package.json.bak-pre-dmg
+NATIVE-BUILD-HANDOFF.md

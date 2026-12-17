@@ -80,6 +80,11 @@ const bridge: Bridge & { assets: Bridge['assets'] & { pathsFromFiles(files: File
     importCatalogue: (dryRun: boolean) => ipcRenderer.invoke('backup:import', { dryRun }),
   },
   settings: {
+    onOpen: (callback: () => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('settings:open', listener)
+      return () => ipcRenderer.removeListener('settings:open', listener)
+    },
     get: () => ipcRenderer.invoke('settings:get'),
     update: input => ipcRenderer.invoke('settings:update', input),
     setSecretFromFile: () => ipcRenderer.invoke('settings:set-secret-file'),

@@ -52,6 +52,14 @@ export function normalizeSerial(value: string): string {
   return value.trim().toUpperCase()
 }
 
+/** Display-safe serial: every group masked except the last one. */
+export function maskSerial(value: string): string {
+  const serial = normalizeSerial(value)
+  const groups = serial.split('-').filter(group => group.length > 0)
+  if (groups.length > 1) return [...groups.slice(0, -1).map(() => '••••'), groups[groups.length - 1]].join('-')
+  return serial.length > 4 ? `••••${serial.slice(-4)}` : '••••'
+}
+
 export function isPlausibleSerial(value: string): boolean {
   return /^[A-Z0-9][A-Z0-9-]{6,126}[A-Z0-9]$/.test(normalizeSerial(value))
 }
@@ -91,6 +99,17 @@ function parseWorkerReply(value: unknown): WorkerReply | null {
 }
 
 const inactive = (message?: string): LicenceStatus => ({ state: 'inactive', purchaseUrl: GUMROAD_PRODUCT_URL, ...(message ? { message } : {}) })
+
+/** Licence details safe to show in Settings (masked serial, dates). */
+function licenceDetails(stored: StoredLicence): Pick<LicenceStatus, 'maskedSerial' | 'activatedAt' | 'lastValidatedAt' | 'graceEndsAt'> {
+  const lastValidated = Date.parse(stored.lastValidatedAt)
+  return {
+    maskedSerial: maskSerial(stored.serial),
+    activatedAt: stored.activatedAt,
+    lastValidatedAt: stored.lastValidatedAt,
+    ...(Number.isFinite(lastValidated) ? { graceEndsAt: new Date(lastValidated + OFFLINE_GRACE_MS).toISOString() } : {}),
+  }
+}
 
 export class LicenceManager {
   private readonly storage: LicenceStorage
@@ -155,13 +174,14 @@ export class LicenceManager {
       return this.setStatus(inactive('This serial is linked to a different computer. Enter a serial for this computer, or buy one.'))
     }
     if (this.isDevSerial(stored.serial)) {
-      return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL })
+      return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL, ...licenceDetails(stored) })
     }
     try {
       const { httpStatus, reply } = await this.callWorker('/validate', stored.serial)
       if (reply?.ok) {
-        this.storage.save({ ...stored, lastValidatedAt: new Date(this.now()).toISOString() })
-        return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL })
+        const updated = { ...stored, lastValidatedAt: new Date(this.now()).toISOString() }
+        this.storage.save(updated)
+        return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL, ...licenceDetails(updated) })
       }
       if (httpStatus >= 400 && httpStatus < 500 && reply) {
         // Definitive answer from the worker (invalid / refunded / bound
@@ -175,6 +195,7 @@ export class LicenceManager {
           state: 'offline-grace',
           purchaseUrl: GUMROAD_PRODUCT_URL,
           message: 'Could not reach the licence server. Stockroom will keep working for a few days offline.',
+          ...licenceDetails(stored),
         })
       }
       return this.setStatus(inactive('Could not reach the licence server, and the offline grace period has ended. Connect to the internet and reopen Stockroom.'))
@@ -186,8 +207,9 @@ export class LicenceManager {
     if (!isPlausibleSerial(serial)) throw new Error('Enter the serial from your Gumroad purchase email.')
     if (this.isDevSerial(serial)) {
       const nowIso = new Date(this.now()).toISOString()
-      this.storage.save({ serial, machineId: this.machineId, activatedAt: nowIso, lastValidatedAt: nowIso })
-      return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL })
+      const stored: StoredLicence = { serial, machineId: this.machineId, activatedAt: nowIso, lastValidatedAt: nowIso }
+      this.storage.save(stored)
+      return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL, ...licenceDetails(stored) })
     }
     let result: { httpStatus: number; reply: WorkerReply | null }
     try {
@@ -199,8 +221,9 @@ export class LicenceManager {
       throw new Error(result.reply?.message ?? 'That serial could not be verified. Check it and try again.')
     }
     const nowIso = new Date(this.now()).toISOString()
-    this.storage.save({ serial, machineId: this.machineId, activatedAt: nowIso, lastValidatedAt: nowIso })
-    return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL })
+    const stored: StoredLicence = { serial, machineId: this.machineId, activatedAt: nowIso, lastValidatedAt: nowIso }
+    this.storage.save(stored)
+    return this.setStatus({ state: 'active', purchaseUrl: GUMROAD_PRODUCT_URL, ...licenceDetails(stored) })
   }
 
   /** Release this computer's serial so it can be used on another computer. */

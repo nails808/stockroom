@@ -61,6 +61,12 @@ export type LicenceStatus = {
   state: 'checking' | 'active' | 'offline-grace' | 'inactive'
   message?: string
   purchaseUrl: string
+  /** Masked serial for display (last group only); never the full serial. */
+  maskedSerial?: string
+  activatedAt?: string
+  lastValidatedAt?: string
+  /** End of the offline grace window from the last validation. */
+  graceEndsAt?: string
 }
 export type Bridge = {
   licence: {
@@ -123,6 +129,8 @@ export type Bridge = {
   settings: {
     get(): Promise<{ theme: 'light' | 'dark' | 'system'; deleteOnTrash: boolean; aiEnabled: boolean; aiEndpoint: string; aiModel: string; hasAiSecret: boolean; aiAutoApplyTags: boolean; bridgeEnabled: boolean; bridgeToken: string; bridgePort: number }>
     update(input: { theme?: 'light' | 'dark' | 'system'; deleteOnTrash?: boolean; aiEnabled?: boolean; aiEndpoint?: string; aiModel?: string; aiAutoApplyTags?: boolean; bridgeEnabled?: boolean }): Promise<void>
+    /** Fires when Settings is opened from the native application menu. */
+    onOpen(callback: () => void): () => void
     regenerateBridgeToken(): Promise<string>
     openExtensionFolder(): Promise<string>
     setSecretFromFile(): Promise<boolean>

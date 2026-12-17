@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  LicenceManager, isPlausibleSerial, isWithinOfflineGrace, machineIdFromUuid,
+  LicenceManager, isPlausibleSerial, isWithinOfflineGrace, machineIdFromUuid, maskSerial,
   normalizeSerial, parseMacMachineUuid, OFFLINE_GRACE_MS,
   type LicenceFetch, type StoredLicence,
 } from './licence'
@@ -48,6 +48,13 @@ describe('serial helpers', () => {
     expect(machineIdFromUuid(uuid)).not.toContain('12345678')
     expect(parseMacMachineUuid(`"IOPlatformUUID" = "${uuid}"`)).toBe(uuid)
     expect(parseMacMachineUuid('nothing here')).toBeNull()
+  })
+
+  it('masks serials to the last group only', () => {
+    expect(maskSerial(SERIAL)).toBe('••••-••••-••••-MNOP3456')
+    expect(maskSerial('abcd1234')).toBe('••••1234')
+    expect(maskSerial('ab')).toBe('••••')
+    expect(maskSerial(SERIAL)).not.toContain('ABCD1234')
   })
 
   it('applies the offline grace window', () => {
@@ -145,6 +152,20 @@ describe('LicenceManager', () => {
     })
     expect((await manager.refresh()).state).toBe('inactive')
     expect(fetchFn).not.toHaveBeenCalled()
+  })
+
+  it('exposes masked licence details for Settings after validation', async () => {
+    const manager = new LicenceManager({
+      storage: memoryStorage(stored()), machineId: MACHINE,
+      fetchFn: reply(200, { ok: true }), now: () => NOW,
+    })
+    const status = await manager.refresh()
+    expect(status.state).toBe('active')
+    expect(status.maskedSerial).toBe('••••-••••-••••-MNOP3456')
+    expect(status.activatedAt).toBe(stored().activatedAt)
+    expect(status.lastValidatedAt).toBe(new Date(NOW).toISOString())
+    expect(status.graceEndsAt).toBe(new Date(NOW + OFFLINE_GRACE_MS).toISOString())
+    expect(JSON.stringify(status)).not.toContain(SERIAL)
   })
 
   it('deactivates via the worker and clears local state', async () => {

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { Archive, Check, ChevronDown, CirclePlus, Clock3, Files, Folder, FolderOpen, Heart, Import, LayoutGrid, Pencil, Play, Search, Settings2, Star, Tag, Trash2, Undo2, X } from 'lucide-react'
 import { licenceTypes, type Asset, type DuplicateGroup, type Folder as AssetFolder, type ImportProgress, type ImportResult, type LibraryInfo, type LicenceStatus, type LicenceSummary, type LicenceType, type ListQuery, type SmartGroup, type SmartRule, type Usage, type WatchFolder, type AltTextMode, type ExportFormat, type ExportProgress, type ExportReport } from '../../../shared/types'
 import { isTypingTarget, nextGridIndex, shortcutHelp, type GridKey } from './keyboard'
+import { SETTINGS_TABS, nextSettingsTab, type SettingsTab } from './settings-tabs'
+import { directoryStatusLabel, shouldPromptForDirectory } from './directory-prompt'
 
 const emptyQuery: ListQuery = { search: '', tag: '', type: '', used: '', favourite: false, folder: '', trash: false, licenceType: '', licenceExpiry: '', licenceExpiringDays: 30, sort: 'newest', paletteTolerance: 20, semantic: false }
 /** Days from today until a YYYY-MM-DD licence expiry; negative = expired. */
@@ -10,6 +12,11 @@ function licenceDaysLeft(expiry: string | null): number | null {
   const today = new Date(); today.setHours(0, 0, 0, 0)
   const end = new Date(`${expiry}T00:00:00`)
   return Number.isNaN(end.getTime()) ? null : Math.round((end.getTime() - today.getTime()) / 86_400_000)
+}
+function formatLicenceDate(value: string | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 const isVideo = (asset: Asset): boolean => asset.mimeType.startsWith('video/')
 function formatDuration(seconds: number | null): string {
@@ -55,6 +62,8 @@ function captureVideoPoster(asset: Asset): Promise<{ width: number; height: numb
 }
 function App(): ReactElement {
   const [library, setLibrary] = useState<LibraryInfo | null>(null)
+  const [libraryChecked, setLibraryChecked] = useState(false)
+  const [directoryPromptDismissed, setDirectoryPromptDismissed] = useState(false)
   const [licence, setLicence] = useState<LicenceStatus | null>(null)
   const [serialInput, setSerialInput] = useState('')
   const [licenceError, setLicenceError] = useState('')
@@ -64,6 +73,7 @@ function App(): ReactElement {
     return window.stocky.licence.onChanged(setLicence)
   }, [])
   const licensed = licence?.state === 'active' || licence?.state === 'offline-grace'
+  const directoryPromptOpen = shouldPromptForDirectory({ licensed, libraryChecked, hasLibrary: library !== null, dismissed: directoryPromptDismissed })
   async function activateLicence(): Promise<void> {
     setLicenceBusy(true); setLicenceError('')
     try { setLicence(await window.stocky.licence.activate(serialInput)); setSerialInput('') }
@@ -104,6 +114,9 @@ function App(): ReactElement {
   const [tagInput, setTagInput] = useState('')
   const [showFilters, setShowFilters] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('directory')
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false)
+  const [deactivateBusy, setDeactivateBusy] = useState(false)
   const [deleteOnTrash, setDeleteOnTrash] = useState(false)
   const [aiEndpoint, setAiEndpoint] = useState('')
   const [aiModel, setAiModel] = useState('')
@@ -151,7 +164,12 @@ function App(): ReactElement {
     try { const [info, page, tree, summary] = await Promise.all([window.stocky.library.current(), window.stocky.assets.list(query), window.stocky.folders.list(), window.stocky.assets.licenceSummary().catch(() => null)]); setLibrary(info); setAssets(page.assets); setFolderRecords(tree); setLicenceSummary(summary); setNextCursor(page.nextCursor); setHasMore(page.hasMore); setSelected(current => current ? page.assets.find(a => a.id === current.id) ?? null : null) }
     catch (e) { setError(message(e)) }
   }, [library?.root, query])
-  useEffect(() => { if (licensed) void window.stocky.library.current().then(info => setLibrary(info)).catch(e => setError(message(e))) }, [licensed])
+  useEffect(() => {
+    if (!licensed) return
+    void window.stocky.library.current()
+      .then(info => { setLibrary(info); setLibraryChecked(true) })
+      .catch(e => { setError(message(e)); setLibraryChecked(true) })
+  }, [licensed])
   useEffect(() => {
     void window.stocky.settings.get().then(settings => {
       setTheme(settings.theme); setDeleteOnTrash(settings.deleteOnTrash); setAiEnabled(settings.aiEnabled)
@@ -162,6 +180,21 @@ function App(): ReactElement {
   }, [])
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => window.stocky.assets.onChanged(() => { void refresh(); announce('Watch folder import finished') }), [refresh])
+  function openSettings(tab?: SettingsTab): void {
+    if (tab) setSettingsTab(tab)
+    setSettingsError(''); setConfirmDeactivate(false); setShowSettings(true)
+    void window.stocky.licence.status().then(setLicence).catch(() => undefined)
+  }
+  // Settings from the native menu bar (Stockroom > Settings…).
+  useEffect(() => window.stocky.settings.onOpen(() => openSettings()), [])
+  // Cmd+, / Ctrl+, opens Settings from anywhere in the app.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings() }
+    }
+    document.addEventListener('keydown', handler)
+    return () => document.removeEventListener('keydown', handler)
+  }, [])
   useEffect(() => { if (showSettings && licensed) void window.stocky.watchFolders.list().then(setWatchFolders).catch(e => setSettingsError(message(e))) }, [showSettings, licensed])
   useEffect(() => { if (selected) void window.stocky.assets.usages(selected.id).then(setUsages).catch(e => setError(message(e))) }, [selected?.id, assets.length])
   useEffect(() => {
@@ -174,7 +207,7 @@ function App(): ReactElement {
     return () => { content.removeEventListener('scroll', handleScroll); window.removeEventListener('resize', handleResize) }
   }, [library?.root])
   useEffect(() => {
-    const open = showSettings || Boolean(confirmAction) || Boolean(smartDialog) || Boolean(smartDelete) || manageSmartOpen || moveDialog || createFolderOpen || showShortcuts || exportIds !== null
+    const open = showSettings || directoryPromptOpen || Boolean(confirmAction) || Boolean(smartDialog) || Boolean(smartDelete) || manageSmartOpen || moveDialog || createFolderOpen || showShortcuts || exportIds !== null
     if (!open) return
     const handleKeyDown = (event: KeyboardEvent): void => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"],[role="alertdialog"]')
@@ -193,7 +226,8 @@ function App(): ReactElement {
         else if (createFolderOpen) setCreateFolderOpen(false)
         else if (showShortcuts) setShowShortcuts(false)
         else if (exportIds !== null) setExportIds(null)
-        else setShowSettings(false)
+        else if (showSettings) setShowSettings(false)
+        else setDirectoryPromptDismissed(true)
       } else if (event.key === 'Tab') {
         const focusables = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')].filter(item => item.tabIndex >= 0)
         const first = focusables[0]
@@ -206,7 +240,7 @@ function App(): ReactElement {
     const activeDialog = document.querySelector<HTMLElement>('[role="dialog"],[role="alertdialog"]')
     if (activeDialog && !activeDialog.contains(document.activeElement)) activeDialog.querySelector<HTMLElement>('[autofocus],button:not(:disabled),input:not(:disabled),select:not(:disabled)')?.focus()
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [showSettings, confirmAction, smartDialog, smartDelete, manageSmartOpen, moveDialog, createFolderOpen, showShortcuts, exportIds])
+  }, [showSettings, directoryPromptOpen, confirmAction, smartDialog, smartDelete, manageSmartOpen, moveDialog, createFolderOpen, showShortcuts, exportIds])
 
   const allTags = useMemo(() => [...new Set(assets.flatMap(a => a.tags))].sort(), [assets])
   const folders = useMemo(() => [...folderRecords].filter(folder => !folder.smart), [folderRecords])
@@ -255,9 +289,14 @@ function App(): ReactElement {
     }
     catch (e) { setError(message(e)) } finally { setBusy(false); setDragging(false); setImportProgress(null) }
   }
-  async function chooseLibrary(): Promise<void> {
-    try { const info = await window.stocky.library.choose(); if (info) { setLibrary(info); setSelected(null); setQuery(emptyQuery); setDuplicates(null) } }
-    catch (e) { setError(message(e)) }
+  async function chooseLibrary(): Promise<boolean> {
+    try {
+      const info = await window.stocky.library.choose()
+      if (!info) return false
+      setLibrary(info); setLibraryChecked(true); setSelected(null); setQuery(emptyQuery); setDuplicates(null)
+      announce(`Asset directory set to ${info.root}`)
+      return true
+    } catch (e) { setError(message(e)); setSettingsError(message(e)); return false }
   }
   function handleDrop(event: DragEvent<HTMLElement>): void {
     event.preventDefault(); setDragging(false)
@@ -475,6 +514,79 @@ function App(): ReactElement {
     } catch (e) { setSmartError(message(e)) }
   }
 
+  const directoryPrompt = directoryPromptOpen && !showSettings && <div className="settings-scrim" role="presentation">
+    <section className="settings-dialog directory-prompt" role="dialog" aria-modal="true" aria-labelledby="directory-prompt-title">
+      <h2 id="directory-prompt-title">Choose your asset directory</h2>
+      <p>Stockroom needs a folder for your assets. Your catalogue, thumbnails and imported asset files will live in the directory you choose — pick a folder you back up, or an existing Stockroom directory to reopen it.</p>
+      <p>Nothing is created or moved until you choose. You can change this later in Settings &gt; Directory.</p>
+      {error && <p role="alert" className="md3-error">{error}</p>}
+      <footer>
+        <button className="button subtle" onClick={() => setDirectoryPromptDismissed(true)}>Not now</button>
+        <button className="button primary" autoFocus onClick={() => void chooseLibrary()}>Choose Directory…</button>
+      </footer>
+    </section></div>
+  const settingsDialog = showSettings && <div className="settings-scrim" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowSettings(false) }}>
+    <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <header><h2 id="settings-title">Settings</h2><button className="icon-button" aria-label="Close settings" onClick={() => setShowSettings(false)}><X size={16} /></button></header>
+      <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+        {SETTINGS_TABS.map(tab => <button key={tab.id} type="button" role="tab" id={`settings-tab-${tab.id}`} aria-selected={settingsTab === tab.id} aria-controls={`settings-panel-${tab.id}`} tabIndex={settingsTab === tab.id ? 0 : -1} className={`settings-tab ${settingsTab === tab.id ? 'active' : ''}`} onClick={() => setSettingsTab(tab.id)} onKeyDown={event => { const next = nextSettingsTab(settingsTab, event.key); if (next) { event.preventDefault(); setSettingsTab(next); requestAnimationFrame(() => document.getElementById(`settings-tab-${next}`)?.focus()) } }}>{tab.label}</button>)}
+      </div>
+      {settingsError && <p role="alert" className="md3-error">{settingsError}</p>}
+      {settingsTab === 'directory' && <div role="tabpanel" id="settings-panel-directory" aria-labelledby="settings-tab-directory"><h3>Asset directory</h3>
+        <p>Your assets and Stockroom catalogue live in this directory. Imported files are copied here, and the catalogue (tags, ratings, licences, usage) is stored inside it. Changing directory opens the catalogue in the new folder if one exists there, or starts a fresh one — nothing is moved or deleted from the old directory.</p>
+        <dl className="licence-details">
+          <div><dt>Directory</dt><dd>{directoryStatusLabel(library?.root)}</dd></div>
+          {library && <div><dt>Assets</dt><dd>{library.count}</dd></div>}
+        </dl>
+        {!library && <p role="status">No directory is set yet. Choose one to start building your library.</p>}
+        <button className="button primary" onClick={() => void chooseLibrary()}>{library ? 'Change Directory…' : 'Choose Directory…'}</button>
+      </div>}
+      {settingsTab === 'theme' && <div role="tabpanel" id="settings-panel-theme" aria-labelledby="settings-tab-theme"><h3>Theme</h3><p>Appearance for Stockroom on this computer.</p><label>Theme<select value={theme} onChange={e => { const value = e.target.value as 'light' | 'dark' | 'system'; setTheme(value); void window.stocky.settings.update({ theme: value }).catch(error => setSettingsError(message(error))) }}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><h3>General</h3><label className="setting-check"><input type="checkbox" checked={deleteOnTrash} onChange={e => setDeleteOnTrash(e.target.checked)} /> Permanently delete when moving to trash</label><p>Permanent deletion cannot be undone and requires confirmation for each action.</p></div>}
+      {settingsTab === 'ai' && <div role="tabpanel" id="settings-panel-ai" aria-labelledby="settings-tab-ai"><h3>AI endpoint</h3><p>Optional. Image data is not sent unless you explicitly consent to an individual action.</p><label>Endpoint<input value={aiEndpoint} onChange={e => setAiEndpoint(e.target.value)} placeholder="https://api.example/v1" /></label><label>Model<input value={aiModel} onChange={e => setAiModel(e.target.value)} /></label><p>{hasAiSecret ? 'A securely stored secret is configured.' : 'No secret configured.'}</p><button className="button subtle" onClick={() => void window.stocky.settings.setSecretFromFile().then(saved => { if (saved) setHasAiSecret(true) }).catch(e => setSettingsError(message(e)))}>Choose secret file</button>{hasAiSecret && <button className="md3-text-button" onClick={() => void window.stocky.settings.clearSecret().then(() => { setHasAiSecret(false); setAiEnabled(false) }).catch(error => setSettingsError(message(error)))}>Remove stored secret</button>}<label className="setting-check"><input type="checkbox" checked={aiEnabled} onChange={e => setAiEnabled(e.target.checked)} /> Enable optional AI</label><label className="setting-check"><input type="checkbox" checked={aiAutoApplyTags} onChange={e => setAiAutoApplyTags(e.target.checked)} /> Auto-apply AI tag suggestions (default: you confirm each suggestion)</label></div>}
+      {settingsTab === 'browser' && <div role="tabpanel" id="settings-panel-browser" aria-labelledby="settings-tab-browser"><h3>Browser extension</h3><p>Save images from your browser into Stockroom with the companion "Save to Stockroom" extension, bundled inside this app. The bridge listens on this computer only (127.0.0.1:{bridgePort}) and requires the token below. Off by default.</p><label className="setting-check"><input type="checkbox" checked={bridgeEnabled} onChange={e => setBridgeEnabled(e.target.checked)} /> Enable extension bridge</label><label>Bridge token (paste into the extension options)<input readOnly value={bridgeToken} onFocus={e => e.target.select()} aria-label="Bridge token" /></label><button className="md3-text-button" onClick={() => void window.stocky.settings.regenerateBridgeToken().then(setBridgeToken).catch(error => setSettingsError(message(error)))}>Regenerate token</button><div className="extension-instructions"><p>To install: tick <strong>Enable extension bridge</strong> above, click <strong>Save settings</strong>, copy the token, then click <strong>Open extension folder</strong> — that folder (inside Stockroom.app) is what you select below. After installing, open the extension's Options, paste the token, save, and test the connection.</p><button className="button subtle" onClick={() => void window.stocky.settings.openExtensionFolder().catch(error => setSettingsError(message(error)))}>Open extension folder</button><p><strong>Chrome:</strong> open <code>chrome://extensions</code>, turn on <strong>Developer mode</strong> (top right), click <strong>Load unpacked</strong>, and select the extension folder.</p><p><strong>Edge:</strong> open <code>edge://extensions</code>, turn on <strong>Developer mode</strong> (left sidebar), click <strong>Load unpacked</strong>, and select the extension folder.</p><p><strong>Firefox:</strong> open <code>about:debugging#/runtime/this-firefox</code>, click <strong>Load Temporary Add-on…</strong>, and choose <code>manifest.json</code> inside the extension folder. Temporary add-ons are removed when Firefox closes — a signed version via AMO (addons.mozilla.org) is coming.</p><p>Then right-click any image → <strong>Save image to Stockroom</strong>, or click the extension's toolbar button to save the largest image on the page.</p></div></div>}
+      {settingsTab === 'watch' && <div role="tabpanel" id="settings-panel-watch" aria-labelledby="settings-tab-watch"><h3>Watch folders</h3><p>New images and videos dropped into a watched folder are imported automatically. Files already in the library (same content) are skipped.</p>
+    {watchFolders.map(folder => <div className="watch-row" key={folder.path}><label className="setting-check"><input type="checkbox" checked={folder.enabled} onChange={e => void window.stocky.watchFolders.setEnabled(folder.path, e.target.checked).then(setWatchFolders).catch(error => setSettingsError(message(error)))} /> <span className="watch-path" title={folder.path}>{folder.path}</span></label>{!folder.exists && <span className="watch-missing">folder missing</span>}<button className="md3-text-button" onClick={() => void window.stocky.watchFolders.remove(folder.path).then(setWatchFolders).catch(error => setSettingsError(message(error)))}>Remove</button></div>)}
+    {watchFolders.length === 0 && <p>No watch folders yet.</p>}
+    <button className="button subtle" onClick={() => void window.stocky.watchFolders.add().then(folders => { if (folders) setWatchFolders(folders) }).catch(error => setSettingsError(message(error)))}>Add watch folder…</button>
+    </div>}
+      {settingsTab === 'backup' && <div role="tabpanel" id="settings-panel-backup" aria-labelledby="settings-tab-backup"><h3>Library backup</h3><p>Export catalogue metadata (tags, ratings, licences, usage — not the image files). Importing a JSON export merges it into this library by file hash/path and never deletes anything.</p>
+    <div className="backup-actions">
+      <button className="button subtle" onClick={() => void window.stocky.backup.exportCatalogue('json').then(path => setBackupMessage(path ? `Exported JSON to ${path}` : '')).catch(error => setSettingsError(message(error)))}>Export JSON</button>
+      <button className="button subtle" onClick={() => void window.stocky.backup.exportCatalogue('csv').then(path => setBackupMessage(path ? `Exported CSV to ${path}` : '')).catch(error => setSettingsError(message(error)))}>Export CSV</button>
+      <button className="button subtle" onClick={() => void window.stocky.backup.importCatalogue(true).then(report => setBackupMessage(report ? `Preview: ${report.matched} matched, ${report.unmatched} not in this library. Nothing was changed.` : '')).catch(error => setSettingsError(message(error)))}>Preview import…</button>
+      <button className="button subtle" onClick={() => void window.stocky.backup.importCatalogue(false).then(report => { setBackupMessage(report ? `Merged ${report.updated} of ${report.matched} matched assets (${report.unmatched} not in this library, ${report.skipped} skipped).` : ''); return refresh() }).catch(error => setSettingsError(message(error)))}>Import / merge JSON…</button>
+    </div>{backupMessage && <p role="status">{backupMessage}</p>}
+    </div>}
+      {settingsTab === 'licence' && <div role="tabpanel" id="settings-panel-licence" aria-labelledby="settings-tab-licence"><h3>Licence</h3>
+      {licensed ? <>
+        <p>Stockroom is activated on this computer{licence?.state === 'offline-grace' ? ' (offline grace — the licence server could not be reached)' : ''}. Your serial is linked to this computer; one serial per computer.</p>
+        <dl className="licence-details">
+          <div><dt>Status</dt><dd>{licence?.state === 'offline-grace' ? 'Active (offline grace)' : 'Active'}</dd></div>
+          <div><dt>Serial</dt><dd>{licence?.maskedSerial ?? '—'}</dd></div>
+          <div><dt>Activated</dt><dd>{formatLicenceDate(licence?.activatedAt)}</dd></div>
+          <div><dt>Last validated</dt><dd>{formatLicenceDate(licence?.lastValidatedAt)}</dd></div>
+          <div><dt>Offline grace until</dt><dd>{formatLicenceDate(licence?.graceEndsAt)}</dd></div>
+        </dl>
+        {licence?.message && <p role="status">{licence.message}</p>}
+        {!confirmDeactivate
+          ? <button className="button subtle" onClick={() => setConfirmDeactivate(true)}>Deactivate from this computer</button>
+          : <div className="deactivate-confirm" role="alertdialog" aria-labelledby="deactivate-title" aria-describedby="deactivate-copy">
+              <p id="deactivate-title"><strong>Deactivate Stockroom on this computer?</strong></p>
+              <p id="deactivate-copy">Your serial will be released so it can be activated on another computer. Stockroom will return to the activation screen here until a serial is entered again.</p>
+              <div className="backup-actions">
+                <button className="button subtle" disabled={deactivateBusy} onClick={() => setConfirmDeactivate(false)}>Cancel</button>
+                <button className="button danger" disabled={deactivateBusy} onClick={() => { setDeactivateBusy(true); void window.stocky.licence.deactivate().then(status => { setLicence(status); setConfirmDeactivate(false); setShowSettings(false) }).catch(error => setSettingsError(message(error))).finally(() => setDeactivateBusy(false)) }}>{deactivateBusy ? 'Deactivating…' : 'Deactivate'}</button>
+              </div>
+            </div>}
+      </> : <>
+        <p>Stockroom is not activated on this computer yet. Enter the serial from your Gumroad purchase email on the activation screen — one serial per computer.</p>
+        {licence?.message && <p role="status">{licence.message}</p>}
+        <button className="button subtle" onClick={() => void window.stocky.licence.openPurchase().catch(e => setSettingsError(message(e)))}>Buy Stockroom — $15</button>
+      </>}
+    </div>}
+      <footer><button className="button subtle" onClick={() => setShowSettings(false)}>Close</button><button className="button primary" onClick={() => void window.stocky.settings.update({ theme, deleteOnTrash, aiEndpoint, aiModel, aiEnabled, aiAutoApplyTags, bridgeEnabled }).then(() => { announce('Settings saved'); setShowSettings(false) }).catch(e => setSettingsError(message(e)))}>Save settings</button></footer>
+    </section></div>
+
   if (!licensed) return <div className="app"><main className="welcome">
     <p className="eyebrow">STOCKROOM</p>
     <h1>{licence === null || licence.state === 'checking' ? 'Checking your licence…' : 'Activate Stockroom'}</h1>
@@ -487,11 +599,13 @@ function App(): ReactElement {
         <button className="button primary" type="submit" disabled={licenceBusy || !serialInput.trim()}>{licenceBusy ? 'Activating…' : 'Activate'}</button>
       </form>
       <button className="button subtle" onClick={() => void window.stocky.licence.openPurchase().catch(e => setLicenceError(message(e)))}>Buy Stockroom — $15</button>
+      <button className="md3-text-button" onClick={() => openSettings('licence')} title="Settings (⌘,)">Settings</button>
     </>}
-  </main></div>
+  </main>{settingsDialog}</div>
   return <div className="app" onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }} onDrop={handleDrop}>
     <header className="topbar">
       <div className="library-switch"><button className="library-button" onClick={() => void chooseLibrary()}><FolderOpen size={15} />{library ? library.root.split('/').filter(Boolean).at(-1) : 'Choose a library'}<ChevronDown size={14} /></button><span className="library-count">{library ? `${library.count} assets` : 'No library selected'}</span></div>
+      <button className="button subtle top-settings" onClick={() => openSettings()} title="Settings (⌘,)"><Settings2 size={15} /> Settings</button>
       <button className="button primary top-import" onClick={() => void importPaths()} disabled={!library || busy}><Import size={15} /> Import assets</button>
     </header>
     {!library ? <main className="welcome"><p className="eyebrow">YOUR CREATIVE LIBRARY</p><h1>Make room for<br />your best work.</h1><p className="welcome-copy">A considered home for your visual assets, with originals kept together in a folder you choose.</p><button className="button primary" onClick={() => void chooseLibrary()}><Folder size={16} /> Choose or create a library</button></main> :
@@ -510,7 +624,7 @@ function App(): ReactElement {
           <div className="folder-heading"><p className="nav-heading section-heading">FOLDERS</p><button className="icon-button" aria-label="Create folder" onClick={() => { setCreateFolderParent(''); setCreateFolderError(''); setCreateFolderOpen(true) }}>+</button></div>{flattenFolders(folders).map(({ folder, depth }) => <button className={`nav-item sub-item ${query.folderId === folder.id ? 'active' : ''}`} style={{ paddingLeft: `${11 + depth * 14}px` }} key={folder.id} onClick={() => updateQuery({ folder: '', folderId: folder.id, smartFolderId: undefined, trash: false, favourite: false, used: '', tag: '' })}><Folder size={15} />{folder.name}</button>)}
           <div className="folder-heading"><p className="nav-heading section-heading">SMART FOLDERS</p><button className="icon-button" aria-label="Create smart folder" onClick={() => { setSmartError(''); setSmartDialog('new') }}>+</button></div>{folderRecords.filter(folder => folder.smart).map(folder => <div className="tree-row" key={folder.id}><button className={`nav-item sub-item ${query.smartFolderId === folder.id ? 'active' : ''}`} onClick={() => updateQuery({ smartFolderId: folder.id, folder: '', folderId: undefined, trash: false, favourite: false, used: '', tag: '' })}><Folder size={15} />{folder.name}</button><button className="tree-action" aria-label={`Edit ${folder.name}`} onClick={() => { setSmartError(''); setSmartDialog(folder) }}><Pencil size={14} /></button><button className="tree-action" aria-label={`Delete ${folder.name}`} onClick={() => { setSmartDeleteError(''); setSmartDelete(folder) }}><Trash2 size={14} /></button></div>) }
           {allTags.length > 0 && <><p className="nav-heading section-heading">TAGS</p>{allTags.slice(0, 12).map(tag => <button className={`nav-item sub-item ${query.tag === tag ? 'active' : ''}`} key={tag} onClick={() => updateQuery({ tag, trash: false, favourite: false, folder: '', folderId: undefined, smartFolderId: undefined, used: '' })}><Tag size={14} />{tag}</button>)}</>}
-          <div className="sidebar-bottom"><button className="nav-item" onClick={() => { setSettingsError(''); setShowSettings(true) }}><Settings2 size={16} />Settings</button></div>
+          <div className="sidebar-bottom"><button className="nav-item" onClick={() => openSettings()} title="Settings (⌘,)"><Settings2 size={16} />Settings</button></div>
         </aside>
         <main className="content" ref={contentRef}>
           <div className="page-head"><div><div className="crumb">LIBRARY <span>/</span> {currentCollection.toUpperCase()}</div><h1>{currentCollection} <span className="title-count">{assets.length}</span></h1></div>
@@ -561,18 +675,8 @@ function App(): ReactElement {
         {selected && <DetailPanel asset={selected} usages={usages} folders={folders} aiEnabled={aiEnabled} aiEndpoint={aiEndpoint} hasAiSecret={hasAiSecret} aiAutoApplyTags={aiAutoApplyTags} onExport={() => { setExportReport(null); setExportError(''); setExportIds([selected.id]) }} onClose={() => setSelected(null)} onUpdate={updateAsset} onAddUsage={addUsage} onDeleteUsage={async id => { try { await window.stocky.assets.deleteUsage(id); setUsages(await window.stocky.assets.usages(selected.id)); await refresh() } catch (e) { setError(message(e)) } }} onTrash={async () => { if (deleteOnTrash) { setConfirmAction({ action: 'trash', ids: [selected.id] }); return } try { await window.stocky.assets.trash([selected.id]); setSelected(null); await refresh() } catch (e) { setError(message(e)) } }} tagInput={tagInput} setTagInput={setTagInput} /> }
       </div>}
     {dragging && library && <div className="drop-overlay"><div><Import size={30} /><h2>Drop to add to your library</h2><p>JPEG, PNG, WebP and GIF</p></div></div>}
-    {showSettings && <div className="settings-scrim" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowSettings(false) }}><section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title"><header><h2 id="settings-title">Settings</h2><button className="icon-button" aria-label="Close settings" onClick={() => setShowSettings(false)}><X size={16} /></button></header><label>Theme<select value={theme} onChange={e => { const value = e.target.value as 'light' | 'dark' | 'system'; setTheme(value); void window.stocky.settings.update({ theme: value }).catch(error => setSettingsError(message(error))) }}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label className="setting-check"><input type="checkbox" checked={deleteOnTrash} onChange={e => setDeleteOnTrash(e.target.checked)} /> Permanently delete when moving to trash</label><p>Permanent deletion cannot be undone and requires confirmation for each action.</p><h3>AI endpoint</h3><p>Optional. Image data is not sent unless you explicitly consent to an individual action.</p><label>Endpoint<input value={aiEndpoint} onChange={e => setAiEndpoint(e.target.value)} placeholder="https://api.example/v1" /></label><label>Model<input value={aiModel} onChange={e => setAiModel(e.target.value)} /></label><p>{hasAiSecret ? 'A securely stored secret is configured.' : 'No secret configured.'}</p><button className="button subtle" onClick={() => void window.stocky.settings.setSecretFromFile().then(saved => { if (saved) setHasAiSecret(true) }).catch(e => setSettingsError(message(e)))}>Choose secret file</button>{hasAiSecret && <button className="md3-text-button" onClick={() => void window.stocky.settings.clearSecret().then(() => { setHasAiSecret(false); setAiEnabled(false) }).catch(error => setSettingsError(message(error)))}>Remove stored secret</button>}{settingsError && <p role="alert" className="md3-error">{settingsError}</p>}<label className="setting-check"><input type="checkbox" checked={aiEnabled} onChange={e => setAiEnabled(e.target.checked)} /> Enable optional AI</label><label className="setting-check"><input type="checkbox" checked={aiAutoApplyTags} onChange={e => setAiAutoApplyTags(e.target.checked)} /> Auto-apply AI tag suggestions (default: you confirm each suggestion)</label><h3>Browser extension</h3><p>Save images from your browser into Stockroom with the companion "Save to Stockroom" extension, bundled inside this app. The bridge listens on this computer only (127.0.0.1:{bridgePort}) and requires the token below. Off by default.</p><label className="setting-check"><input type="checkbox" checked={bridgeEnabled} onChange={e => setBridgeEnabled(e.target.checked)} /> Enable extension bridge</label><label>Bridge token (paste into the extension options)<input readOnly value={bridgeToken} onFocus={e => e.target.select()} aria-label="Bridge token" /></label><button className="md3-text-button" onClick={() => void window.stocky.settings.regenerateBridgeToken().then(setBridgeToken).catch(error => setSettingsError(message(error)))}>Regenerate token</button><div className="extension-instructions"><p>To install: tick <strong>Enable extension bridge</strong> above, click <strong>Save settings</strong>, copy the token, then click <strong>Open extension folder</strong> — that folder (inside Stockroom.app) is what you select below. After installing, open the extension's Options, paste the token, save, and test the connection.</p><button className="button subtle" onClick={() => void window.stocky.settings.openExtensionFolder().catch(error => setSettingsError(message(error)))}>Open extension folder</button><p><strong>Chrome:</strong> open <code>chrome://extensions</code>, turn on <strong>Developer mode</strong> (top right), click <strong>Load unpacked</strong>, and select the extension folder.</p><p><strong>Edge:</strong> open <code>edge://extensions</code>, turn on <strong>Developer mode</strong> (left sidebar), click <strong>Load unpacked</strong>, and select the extension folder.</p><p><strong>Firefox:</strong> open <code>about:debugging#/runtime/this-firefox</code>, click <strong>Load Temporary Add-on…</strong>, and choose <code>manifest.json</code> inside the extension folder. Temporary add-ons are removed when Firefox closes — a signed version via AMO (addons.mozilla.org) is coming.</p><p>Then right-click any image → <strong>Save image to Stockroom</strong>, or click the extension's toolbar button to save the largest image on the page.</p></div><h3>Watch folders</h3><p>New images and videos dropped into a watched folder are imported automatically. Files already in the library (same content) are skipped.</p>
-    {watchFolders.map(folder => <div className="watch-row" key={folder.path}><label className="setting-check"><input type="checkbox" checked={folder.enabled} onChange={e => void window.stocky.watchFolders.setEnabled(folder.path, e.target.checked).then(setWatchFolders).catch(error => setSettingsError(message(error)))} /> <span className="watch-path" title={folder.path}>{folder.path}</span></label>{!folder.exists && <span className="watch-missing">folder missing</span>}<button className="md3-text-button" onClick={() => void window.stocky.watchFolders.remove(folder.path).then(setWatchFolders).catch(error => setSettingsError(message(error)))}>Remove</button></div>)}
-    {watchFolders.length === 0 && <p>No watch folders yet.</p>}
-    <button className="button subtle" onClick={() => void window.stocky.watchFolders.add().then(folders => { if (folders) setWatchFolders(folders) }).catch(error => setSettingsError(message(error)))}>Add watch folder…</button>
-    <h3>Library backup</h3><p>Export catalogue metadata (tags, ratings, licences, usage — not the image files). Importing a JSON export merges it into this library by file hash/path and never deletes anything.</p>
-    <div className="backup-actions">
-      <button className="button subtle" onClick={() => void window.stocky.backup.exportCatalogue('json').then(path => setBackupMessage(path ? `Exported JSON to ${path}` : '')).catch(error => setSettingsError(message(error)))}>Export JSON</button>
-      <button className="button subtle" onClick={() => void window.stocky.backup.exportCatalogue('csv').then(path => setBackupMessage(path ? `Exported CSV to ${path}` : '')).catch(error => setSettingsError(message(error)))}>Export CSV</button>
-      <button className="button subtle" onClick={() => void window.stocky.backup.importCatalogue(true).then(report => setBackupMessage(report ? `Preview: ${report.matched} matched, ${report.unmatched} not in this library. Nothing was changed.` : '')).catch(error => setSettingsError(message(error)))}>Preview import…</button>
-      <button className="button subtle" onClick={() => void window.stocky.backup.importCatalogue(false).then(report => { setBackupMessage(report ? `Merged ${report.updated} of ${report.matched} matched assets (${report.unmatched} not in this library, ${report.skipped} skipped).` : ''); return refresh() }).catch(error => setSettingsError(message(error)))}>Import / merge JSON…</button>
-    </div>{backupMessage && <p role="status">{backupMessage}</p>}
-    <h3>Licence</h3><p>Your serial is linked to this computer. Deactivate it here before moving Stockroom to another computer.</p><button className="button subtle" onClick={() => void window.stocky.licence.deactivate().then(status => { setLicence(status); setShowSettings(false) }).catch(error => setSettingsError(message(error)))}>Deactivate this computer</button><footer><button className="button primary" onClick={() => void window.stocky.settings.update({ theme, deleteOnTrash, aiEndpoint, aiModel, aiEnabled, aiAutoApplyTags, bridgeEnabled }).then(() => { announce('Settings saved'); setShowSettings(false) }).catch(e => setSettingsError(message(e)))}>Save settings</button></footer></section></div>}
+    {directoryPrompt}
+    {settingsDialog}
     {createFolderOpen && <div className="md3-scrim"><form role="dialog" aria-modal="true" className="md3-dialog" onSubmit={event => { event.preventDefault(); void window.stocky.folders.create({ name: createFolderName, ...(createFolderParent ? { parentId: Number(createFolderParent) } : {}) }).then(() => { setCreateFolderOpen(false); setCreateFolderName(''); setCreateFolderParent(''); setCreateFolderError(''); return refresh() }).catch(e => setCreateFolderError(message(e))) }}><h2>Create folder</h2>{createFolderError && <p role="alert" className="md3-error">{createFolderError}</p>}<label className="md3-field">Folder name<input autoFocus required maxLength={80} value={createFolderName} onChange={event => setCreateFolderName(event.target.value)} /></label><label className="md3-field">Parent folder<select value={createFolderParent} onChange={event => setCreateFolderParent(event.target.value)}><option value="">Top level</option>{flattenFolders(folders).map(({ folder, depth }) => <option key={folder.id} value={String(folder.id)}>{'　'.repeat(depth)}{folder.name}</option>)}</select></label><footer><button type="button" className="md3-text-button" onClick={() => setCreateFolderOpen(false)}>Cancel</button><button className="md3-filled-button" type="submit">Create</button></footer></form></div>}
     {manageSmartOpen && <div className="md3-scrim"><section role="dialog" aria-modal="true" className="md3-dialog smart-manager" aria-labelledby="smart-manager-title"><header><h2 id="smart-manager-title">Smart folders</h2><button className="md3-icon-button" aria-label="Close" onClick={() => setManageSmartOpen(false)}><X size={18} /></button></header><p>Build conditions with nested AND/OR groups. Smart folders update as assets change.</p><div className="smart-manager-list">{folderRecords.filter(folder => folder.smart).map(folder => <div key={folder.id} className="smart-manager-row"><span>{folder.name}</span><button className="md3-outlined-button" onClick={() => { setManageSmartOpen(false); setSmartError(''); setSmartDialog(folder) }}>Edit rules</button><button className="md3-icon-button" aria-label={`Delete ${folder.name}`} onClick={() => { setManageSmartOpen(false); setSmartDeleteError(''); setSmartDelete(folder) }}><Trash2 size={16} /></button></div>)}{folderRecords.filter(folder => folder.smart).length === 0 && <p>No smart folders yet.</p>}</div><footer><button className="md3-text-button" onClick={() => setManageSmartOpen(false)}>Close</button><button className="md3-filled-button" onClick={() => { setManageSmartOpen(false); setSmartError(''); setSmartDialog('new') }}>Create smart folder</button></footer></section></div>}
     {smartDialog && <SmartFolderDialog folder={smartDialog === 'new' ? null : smartDialog} error={smartError} onClose={() => setSmartDialog(null)} onSave={saveSmartFolder} />}
